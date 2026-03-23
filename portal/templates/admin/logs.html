@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Logs - Pi Gateway V2{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h2>Live Logs</h2>
+  <a href="{{ url_for('admin.dashboard') }}" class="btn btn-secondary btn-sm">Back</a>
+</div>
+<div class="card">
+  <div class="card-body">
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <div><small class="text-muted">File:</small> <code>{{ log_file }}</code></div>
+      <div class="ms-auto d-flex gap-2 align-items-center">
+        <label class="me-1"><small>Lines</small></label>
+        <select id="lineCount" class="form-select form-select-sm" style="width:auto">
+          <option>200</option>
+          <option>500</option>
+          <option>1000</option>
+        </select>
+        <button id="btnPause" class="btn btn-sm btn-outline-secondary">Pause</button>
+        <button id="btnRefresh" class="btn btn-sm btn-outline-primary">Refresh</button>
+      </div>
+    </div>
+    <pre id="logPre" class="bg-dark text-white p-3" style="height:60vh; overflow:auto; white-space:pre-wrap; border-radius:8px;">Loading…</pre>
+  </div>
+</div>
+<script>
+(function(){
+  const pre = document.getElementById('logPre');
+  const sel = document.getElementById('lineCount');
+  const btnR = document.getElementById('btnRefresh');
+  const btnP = document.getElementById('btnPause');
+  let paused = false;
+  let timer = null;
+
+  function fetchLogs() {
+    if (paused) return;
+    const n = sel.value || 200;
+    fetch(`/admin/api/logs?n=${encodeURIComponent(n)}`, {credentials:'same-origin'})
+      .then(r => r.json())
+      .then(j => {
+        if (!j.ok) throw new Error('api false');
+        const text = (j.lines || []).join('');
+        pre.textContent = text || '(empty)';
+        pre.scrollTop = pre.scrollHeight;
+      })
+      .catch(e => console.error('log fetch failed', e));
+  }
+  btnR.addEventListener('click', fetchLogs);
+  btnP.addEventListener('click', ()=>{
+    paused = !paused;
+    btnP.textContent = paused ? 'Resume' : 'Pause';
+    if (!paused) fetchLogs();
+  });
+  sel.addEventListener('change', fetchLogs);
+  fetchLogs();
+  timer = setInterval(fetchLogs, 2000);
+})();
+</script>
+{% endblock %}

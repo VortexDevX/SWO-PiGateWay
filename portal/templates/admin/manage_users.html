@@ -1,0 +1,119 @@
+{% extends "admin/base_admin.html" %}
+{% block title %}Manage Users{% endblock %}
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>Manage Users</h2>
+        <a href="{{ url_for('admin.dashboard') }}" class="btn btn-outline-secondary">← Back to Dashboard</a>
+    </div>
+
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="alert alert-{{ 'danger' if category == 'error' else 'success' }} alert-dismissible fade show">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        {% endfor %}
+    {% endwith %}
+
+    <!-- Danger Zone -->
+    <div class="card border-danger mb-4">
+        <div class="card-header bg-danger text-white">Danger Zone</div>
+        <div class="card-body">
+            <form action="{{ url_for('admin.clear_all_users') }}" method="POST" class="row g-3 align-items-center">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="col-auto">
+                    <label class="form-label mb-0">Delete ALL users and devices:</label>
+                </div>
+                <div class="col-auto">
+                    <input type="text" name="confirm" class="form-control" placeholder="Type 'DELETE ALL' to confirm">
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-danger">Delete Everything</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Users Table -->
+    <div class="card">
+        <div class="card-header">
+            All Users ({{ rows|length }})
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Enrollment</th>
+                            <th>Created</th>
+                            <th>Devices</th>
+                            <th>Max Devices</th>
+                            <th>TOTP</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for user, device_count, active_count, blocked_count in rows %}
+                        <tr>
+                            <td><strong>{{ user.enrollment_number }}</strong></td>
+                            <td>{{ user.created_at.strftime('%Y-%m-%d %H:%M') if user.created_at else '-' }}</td>
+                            <td>
+                                <span class="badge bg-primary">{{ device_count }} total</span>
+                                {% if active_count %}
+                                <span class="badge bg-success">{{ active_count }} active</span>
+                                {% endif %}
+                                {% if blocked_count %}
+                                <span class="badge bg-danger">{{ blocked_count }} blocked</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <form action="{{ url_for('admin.update_user', user_id=user.id) }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <div class="input-group input-group-sm" style="width: 120px;">
+                                        <input type="number" name="max_devices" value="{{ user.max_devices }}" 
+                                               min="1" max="10" class="form-control">
+                                        <button type="submit" class="btn btn-outline-primary btn-sm">Set</button>
+                                    </div>
+                                </form>
+                            </td>
+                            <td>
+                                {% if user.totp_secret %}
+                                    <span class="badge bg-success">Configured</span>
+                                {% else %}
+                                    <span class="badge bg-warning text-dark">Not Set</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if user.totp_secret %}
+                                <form action="{{ url_for('admin.reset_totp', user_id=user.id) }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            onclick="return confirm('Reset TOTP for {{ user.enrollment_number }}? They will need to register again.');">
+                                        Reset TOTP
+                                    </button>
+                                </form>
+                                {% endif %}
+                                
+                                <form action="{{ url_for('admin.delete_user', user_id=user.id) }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-danger"
+                                            onclick="return confirm('DELETE user {{ user.enrollment_number }} and ALL their devices?');">
+                                        Delete
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="6" class="text-center text-muted">No users found</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

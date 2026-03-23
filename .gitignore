@@ -1,0 +1,96 @@
+# ==============================
+# Python
+# ==============================
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.env/
+.venv/
+ENV/
+env/
+
+# ==============================
+# Environment variables
+# ==============================
+.env
+.env.*
+!.env.example
+
+# ==============================
+# Logs
+# ==============================
+*.log
+logs/
+*.out
+
+# ==============================
+# Database / runtime data
+# ==============================
+*.sqlite3
+*.db
+*.db-journal
+data/*
+!data/.gitkeep
+
+# ==============================
+# OS / Editor junk
+# ==============================
+.DS_Store
+Thumbs.db
+
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ==============================
+# Node / frontend junk (just in case)
+# ==============================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ==============================
+# Build / cache
+# ==============================
+dist/
+build/
+.cache/
+*.egg-info/
+
+# ==============================
+# Testing / coverage
+# ==============================
+.coverage
+htmlcov/
+.pytest_cache/
+
+# ==============================
+# Flask / Gunicorn runtime
+# ==============================
+instance/
+*.pid
+*.sock
+
+# ==============================
+# Security / secrets
+# ==============================
+*.pem
+*.key
+*.crt
+secrets.json
+
+# ==============================
+# System scripts temp files
+# ==============================
+*.tmp
+*.bak
+
+# ==============================
+# Ignore generated configs (optional)
+# ==============================
+config/*.generated.conf

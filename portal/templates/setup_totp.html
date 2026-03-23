@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Setup Authenticator - Pi-Gateway{% endblock %}
+{% block content %}
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header"><h4>Setup Two-Factor Authentication</h4></div>
+                <div class="card-body text-center">
+                    <p>Employee: <strong>{{ employee_code }}</strong></p>
+                    <p>Scan this QR code with Google Authenticator:</p>
+                    {% if qr_code_url %}
+                        <img src="{{ qr_code_url }}" alt="QR Code" class="img-fluid mb-3" style="max-width: 250px;">
+                    {% endif %}
+                    <p class="text-muted small">Or enter this secret manually:</p>
+                    <code class="d-block mb-3 user-select-all">{{ secret }}</code>
+                    <a href="{{ url_for('main.login') }}" class="btn btn-primary">I've scanned the QR → Proceed to Login</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

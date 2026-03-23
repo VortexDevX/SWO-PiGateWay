@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Setup TOTP{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-8">
+    <div class="card">
+      <div class="card-header"><h4 class="mb-0">Two-Factor Authentication</h4></div>
+      <div class="card-body text-center">
+        <p class="lead">Scan with your authenticator app</p>
+        <img src="data:image/png;base64,{{ qr_code }}" alt="QR" class="img-fluid mb-3" style="max-width:260px">
+        <div class="d-flex justify-content-center gap-2 mb-4">
+          <a download="pi-gateway-{{ enrollment }}.png" href="data:image/png;base64,{{ qr_code }}" class="btn btn-outline-secondary">
+            <i class="fa-solid fa-download me-1"></i>Download QR
+          </a>
+          <button id="copyBtn" class="btn btn-outline-primary">
+            <i class="fa-regular fa-copy me-1"></i>Copy Secret
+          </button>
+        </div>
+
+        <div class="alert alert-info text-start">
+          <ol class="mb-2">
+            <li>Install Google Authenticator/Authy.</li>
+            <li>Either scan the QR (from another screen) or manually add the secret below.</li>
+            <li>Use the generated 6-digit codes to login.</li>
+          </ol>
+          <div class="mt-2">
+            <small class="text-muted d-block">Manual secret:</small>
+            <code id="totpSecret" style="font-size:1rem">{{ secret }}</code>
+          </div>
+        </div>
+
+        <div class="d-grid">
+          <a href="{{ url_for('main.login') }}" class="btn btn-primary">Continue to Login</a>
+        </div>
+        <div class="mt-3">
+          <small class="text-muted">Enrollment: <strong>{{ enrollment }}</strong></small>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById('copyBtn')?.addEventListener('click', async ()=>{
+  const t = document.getElementById('totpSecret')?.textContent || '';
+  try {
+    await navigator.clipboard.writeText(t.trim());
+    alert('Secret copied to clipboard');
+  } catch(e) {
+
+    const ta = document.createElement('textarea');
+    ta.value = t.trim();
+    document.body.appendChild(ta);
+    ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    alert('Secret copied to clipboard');
+  }
+});
+</script>
+{% endblock %}

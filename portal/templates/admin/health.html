@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}System Health - Pi Gateway V2{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2>System Health</h2>
+    <a href="{{ url_for('admin.dashboard') }}" class="btn btn-secondary btn-sm">Back</a>
+</div>
+
+<div class="row g-3">
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">Services</div>
+            <div class="card-body">
+                {% for service, status in health.services.items() %}
+                <div class="d-flex justify-content-between">
+                    <span>{{ service }}</span>
+                    <span class="badge {{ 'bg-success' if status == 'ok' else 'bg-danger' }}">
+                        {{ status }}
+                    </span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">Network</div>
+            <div class="card-body">
+                {% for item, status in health.network.items() %}
+                <div class="d-flex justify-content-between">
+                    <span>{{ item.replace('_', ' ').title() }}</span>
+                    <span class="badge {{ 'bg-success' if status == 'ok' else 'bg-danger' }}">
+                        {{ status }}
+                    </span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">System</div>
+            <div class="card-body">
+                {% for item, status in health.system.items() %}
+                <div class="d-flex justify-content-between">
+                    <span>{{ item.replace('_', ' ').title() }}</span>
+                    <span class="badge {{ 'bg-success' if status == 'ok' else 'bg-danger' }}">
+                        {{ status }}
+                    </span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+
+setInterval(() => {
+    fetch('/admin/api/health')
+        .then(r => r.json())
+        .then(data => {
+            if (data.ok) {
+                location.reload();
+            }
+        })
+        .catch(() => {});
+}, 10000);
+</script>
+{% endblock %}

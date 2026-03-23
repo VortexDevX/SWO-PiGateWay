@@ -1,0 +1,131 @@
+{% extends "admin/base_admin.html" %}
+{% block title %}Manage Devices{% endblock %}
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>Manage Devices</h2>
+        <a href="{{ url_for('admin.dashboard') }}" class="btn btn-outline-secondary">← Back to Dashboard</a>
+    </div>
+
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="alert alert-{{ 'danger' if category == 'error' else 'success' }} alert-dismissible fade show">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        {% endfor %}
+    {% endwith %}
+
+    <!-- Danger Zone -->
+    <div class="card border-danger mb-4">
+        <div class="card-header bg-danger text-white">Danger Zone</div>
+        <div class="card-body">
+            <form action="{{ url_for('admin.clear_all_devices') }}" method="POST" class="row g-3 align-items-center">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="col-auto">
+                    <label class="form-label mb-0">Delete ALL devices (keep users):</label>
+                </div>
+                <div class="col-auto">
+                    <input type="text" name="confirm" class="form-control" placeholder="Type 'DELETE DEVICES' to confirm">
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-danger">Delete All Devices</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Devices Table -->
+    <div class="card">
+        <div class="card-header">
+            All Devices ({{ devices|length }})
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>MAC Address</th>
+                            <th>Enrollment</th>
+                            <th>Registered</th>
+                            <th>Last Login</th>
+                            <th>DB Status</th>
+                            <th>Firewall Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for device, user in devices %}
+                        <tr>
+                            <td><code>{{ device.mac_address }}</code></td>
+                            <td>{{ user.enrollment_number }}</td>
+                            <td>{{ device.registered_at.strftime('%Y-%m-%d %H:%M') if device.registered_at else '-' }}</td>
+                            <td>{{ device.last_login.strftime('%Y-%m-%d %H:%M') if device.last_login else 'Never' }}</td>
+                            <td>
+                                {% if device.is_blocked %}
+                                    <span class="badge bg-danger">Blocked</span>
+                                {% elif device.is_active %}
+                                    <span class="badge bg-success">Active</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Inactive</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if device.mac_address in blocked_macs %}
+                                    <span class="badge bg-danger">DROP</span>
+                                {% elif device.mac_address in authed_macs %}
+                                    <span class="badge bg-success">ACCEPT</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">None</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <!-- Toggle Active -->
+                                <form action="{{ url_for('admin.toggle_device_active', device_id=device.id) }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm {{ 'btn-outline-secondary' if device.is_active else 'btn-outline-success' }}">
+                                        {{ 'Deactivate' if device.is_active else 'Activate' }}
+                                    </button>
+                                </form>
+
+                                <!-- Block/Unblock -->
+                                {% if device.is_blocked %}
+                                <form action="{{ url_for('admin.unblock') }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="mac" value="{{ device.mac_address }}">
+                                    <button type="submit" class="btn btn-sm btn-success">Unblock</button>
+                                </form>
+                                {% else %}
+                                <form action="{{ url_for('admin.block') }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="mac" value="{{ device.mac_address }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            onclick="return confirm('Block {{ device.mac_address }}?');">
+                                        Block
+                                    </button>
+                                </form>
+                                {% endif %}
+
+                                <!-- Delete -->
+                                <form action="{{ url_for('admin.delete_device', device_id=device.id) }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-danger"
+                                            onclick="return confirm('DELETE device {{ device.mac_address }}?');">
+                                        Delete
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="7" class="text-center text-muted">No devices found</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

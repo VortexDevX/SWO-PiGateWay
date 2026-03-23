@@ -1,0 +1,211 @@
+{% extends "admin/base_admin.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="container-fluid">
+    <h2 class="mb-4">Dashboard</h2>
+
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="alert alert-{{ 'danger' if category == 'error' else 'success' }} alert-dismissible fade show">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        {% endfor %}
+    {% endwith %}
+
+    <!-- Stats Cards -->
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card bg-success text-white">
+                <div class="card-body">
+                    <h5>Authenticated</h5>
+                    <h2>{{ total_authenticated or (authed_macs|length if authed_macs else 0) }}</h2>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-danger text-white">
+                <div class="card-body">
+                    <h5>Blocked</h5>
+                    <h2>{{ total_blocked or (blocked_macs|length if blocked_macs else 0) }}</h2>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-info text-white">
+                <div class="card-body">
+                    <h5>Connected (DHCP)</h5>
+                    <h2>{{ live.stats.active_leases if live and live.stats else 0 }}</h2>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-primary text-white">
+                <div class="card-body">
+                    <h5>Gateway Status</h5>
+                    <h4>Online</h4>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">Quick Actions</div>
+                <div class="card-body">
+                    <form action="{{ url_for('admin.kick_all_action') }}" method="POST" class="d-inline" 
+                          onsubmit="return confirm('Disconnect ALL devices? This will require everyone to re-authenticate.');">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-warning">
+                            Kick All Devices
+                        </button>
+                    </form>
+                    <a href="{{ url_for('admin.logs') }}" class="btn btn-outline-dark ms-2">
+                        View Logs
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Connected Devices -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>Live Connected Devices</span>
+                    <span class="badge bg-secondary">{{ live.devices|length if live and live.devices else 0 }} devices</span>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-hover table-sm">
+                            <thead>
+                                <tr>
+                                    <th>IP</th>
+                                    <th>MAC</th>
+                                    <th>Hostname</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% if live and live.devices %}
+                                    {% for d in live.devices %}
+                                    <tr>
+                                        <td><code>{{ d.ip }}</code></td>
+                                        <td><code>{{ d.mac }}</code></td>
+                                        <td>{{ d.hostname or '-' }}</td>
+                                        <td>
+                                            {% if d.blocked %}
+                                                <span class="badge bg-danger">Blocked</span>
+                                            {% elif d.authenticated %}
+                                                <span class="badge bg-success">Authenticated</span>
+                                            {% else %}
+                                                <span class="badge bg-secondary">Not Authenticated</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if d.authenticated and not d.blocked %}
+                                            <form action="{{ url_for('admin.disconnect') }}" method="POST" class="d-inline">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <input type="hidden" name="mac" value="{{ d.mac }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-warning" 
+                                                        onclick="return confirm('Disconnect {{ d.mac }}?');">
+                                                    Disconnect
+                                                </button>
+                                            </form>
+                                            {% endif %}
+                                            
+                                            {% if d.blocked %}
+                                            <form action="{{ url_for('admin.unblock') }}" method="POST" class="d-inline">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <input type="hidden" name="mac" value="{{ d.mac }}">
+                                                <button type="submit" class="btn btn-sm btn-success">
+                                                    Unblock
+                                                </button>
+                                            </form>
+                                            {% else %}
+                                            <form action="{{ url_for('admin.block') }}" method="POST" class="d-inline">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <input type="hidden" name="mac" value="{{ d.mac }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger"
+                                                        onclick="return confirm('Block {{ d.mac }}?');">
+                                                    Block
+                                                </button>
+                                            </form>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                {% else %}
+                                <tr>
+                                    <td colspan="5" class="text-center text-muted">No devices connected</td>
+                                </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Remote API Stats (if available) -->
+    {% if overview %}
+    <div class="row">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">Remote API Statistics</div>
+                <div class="card-body">
+                    <div class="row">
+                        {% if overview.total_employees is defined %}
+                        <div class="col-md-4">
+                            <p><strong>Total Employees:</strong> {{ overview.total_employees }}</p>
+                        </div>
+                        {% endif %}
+                        {% if overview.active_today is defined %}
+                        <div class="col-md-4">
+                            <p><strong>Active Today:</strong> {{ overview.active_today }}</p>
+                        </div>
+                        {% endif %}
+                        {% if overview.avg_productivity is defined %}
+                        <div class="col-md-4">
+                            <p><strong>Avg Productivity:</strong> {{ overview.avg_productivity }}%</p>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Burnout Alerts (if available) -->
+    {% if burnout_alerts and burnout_alerts|length > 0 %}
+    <div class="row mt-4">
+        <div class="col-12">
+            <div class="card border-warning">
+                <div class="card-header bg-warning text-dark">Burnout Risk Alerts</div>
+                <div class="card-body">
+                    <ul class="mb-0">
+                        {% for alert in burnout_alerts %}
+                        <li>{{ alert.full_name or alert.employee_code }} - Risk: {{ alert.burnout_risk }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Auto-refresh script -->
+<script>
+    setTimeout(function() {
+        location.reload();
+    }, 30000);
+</script>
+{% endblock %}
