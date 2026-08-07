@@ -67,13 +67,20 @@ if [ ! -f "${ENV_FILE}" ]; then
   upsert_env "DHCP_START" "172.17.1.10"
   upsert_env "DHCP_END" "172.17.1.200"
   upsert_env "DHCP_LEASE" "24h"
-  upsert_env "SECRET_KEY" "change-this-in-production"
-  upsert_env "DATABASE_URL" "sqlite:////opt/pi-gateway-v2/data/app.db"
+  GENERATED_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+  upsert_env "APP_ENV" "production"
+  upsert_env "SECRET_KEY" "${GENERATED_SECRET}"
+  upsert_env "SESSION_COOKIE_SECURE" "true"
   upsert_env "SESSION_HOURS" "8"
   upsert_env "MAX_DEVICES_PER_USER" "2"
   upsert_env "SERVICE_USER" "pi-gateway"
   upsert_env "SERVICE_GROUP" "pi-gateway"
   upsert_env "GUNICORN_WORKERS" "2"
+fi
+
+if grep -qE '^PI_GATEWAY_API_KEY=(|replace_|generate-)' "${ENV_FILE}"; then
+  echo "Set PI_GATEWAY_API_KEY in ${ENV_FILE}; it must match employee-api."
+  exit 1
 fi
 
 echo "[5/7] Running system setup (IP forwarding, dnsmasq/nginx render, sudoers)..."

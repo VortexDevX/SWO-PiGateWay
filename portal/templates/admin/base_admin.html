@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{% block title %}Admin{% endblock %} - Pi-Gateway</title>
     <link href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}" rel="stylesheet">
     <style>
@@ -33,7 +34,10 @@
                         <span class="nav-link text-light">{{ current_user.full_name or current_user.employee_code }}</span>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link" href="{{ url_for('admin.logout') }}">Logout</a>
+                        <form method="post" action="{{ url_for('main.logout') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="nav-link btn btn-link">Logout</button>
+                        </form>
                     </li>
                     {% endif %}
                 </ul>
@@ -44,5 +48,6 @@
     {% block content %}{% endblock %}
 
     <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+    <script>window.CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]').content;</script>
 </body>
 </html>

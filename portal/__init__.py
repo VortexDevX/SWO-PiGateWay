@@ -15,7 +15,7 @@ from datetime import timedelta
 from logging.handlers import RotatingFileHandler
 
 from dotenv import load_dotenv
-from flask import Flask, session as flask_session
+from flask import Flask, abort, request, session as flask_session
 from flask_login import LoginManager
 from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError, generate_csrf
@@ -34,16 +34,26 @@ def create_app():
     )
 
     # ---------------- Core Configuration ----------------
-    app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-secret-change-me")
+    app_env = os.getenv("APP_ENV", "development").lower()
+    secret_key = os.getenv("SECRET_KEY", "")
+    if app_env == "production" and (
+        len(secret_key) < 32 or "change" in secret_key.lower()
+    ):
+        raise RuntimeError("A strong SECRET_KEY is required in production")
+    app.config["SECRET_KEY"] = secret_key or "development-only-secret"
 
     # ---------------- Remote API Configuration ----------------
-    app.config["API_BASE_URL"] = os.getenv("API_BASE_URL", "https://manan.digimeck.in")
+    app.config["API_BASE_URL"] = os.getenv(
+        "API_BASE_URL", "https://emp-manan.mvlab.cloud"
+    )
     app.config["PI_GATEWAY_API_KEY"] = os.getenv("PI_GATEWAY_API_KEY", "")
     app.config["GATEWAY_NAME"] = os.getenv("GATEWAY_NAME", "Pi-Gateway-1")
     app.config["API_TIMEOUT"] = int(os.getenv("API_TIMEOUT", "10"))
-    
+
     # Dashboard URL for SSO redirect
-    app.config["DASHBOARD_URL"] = os.getenv("DASHBOARD_URL", "https://manan.digimeck.in")
+    app.config["DASHBOARD_URL"] = os.getenv(
+        "DASHBOARD_URL", "https://swo.mvlab.cloud"
+    )
 
     # Frontend URL (Netlify or localhost) for SSO redirect
     app.config["FRONTEND_URL"] = os.getenv("FRONTEND_URL", "http://172.17.1.1:5173")
@@ -53,15 +63,21 @@ def create_app():
     app.config["MAX_DEVICES_PER_USER"] = int(os.getenv("MAX_DEVICES_PER_USER", "2"))
     app.config["LAN_INTERFACE"] = os.getenv("LAN_INTERFACE", "enx1c61b4fedbb5")
     app.config["WAN_INTERFACE"] = os.getenv("WAN_INTERFACE", "enp2s0")
-    app.config["DNSMASQ_LEASES"] = os.getenv("DNSMASQ_LEASES", "/var/lib/misc/dnsmasq.leases")
+    app.config["DNSMASQ_LEASES"] = os.getenv(
+        "DNSMASQ_LEASES", "/var/lib/misc/dnsmasq.leases"
+    )
 
-    app.config["PROJECT_DIR"] = os.getenv("PROJECT_DIR", "/opt/pi-gateway/pi-gateway-v2")
-    app.config["LOG_FILE"] = os.getenv("LOG_FILE", os.path.join(app.config["PROJECT_DIR"], "data", "app.log"))
+    app.config["PROJECT_DIR"] = os.getenv("PROJECT_DIR", "/opt/pi-gateway-v2")
+    app.config["LOG_FILE"] = os.getenv(
+        "LOG_FILE", os.path.join(app.config["PROJECT_DIR"], "data", "app.log")
+    )
 
     # ---------------- Cookie Configuration ----------------
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["SESSION_COOKIE_SECURE"] = False  # Set to True if using HTTPS
+    app.config["SESSION_COOKIE_SECURE"] = (
+        os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
+    )
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(
         hours=app.config["SESSION_HOURS"]
     )
@@ -93,7 +109,36 @@ def create_app():
     # ---------------- Initialize Extensions ----------------
     csrf.init_app(app)
     login_manager.init_app(app)
-    
+
+    allowed_origins = {
+        value.strip().rstrip("/")
+        for value in os.getenv(
+            "ALLOWED_BROWSER_ORIGINS", app.config["FRONTEND_URL"]
+        ).split(",")
+        if value.strip()
+    }
+
+    @app.before_request
+    def reject_cross_site_unsafe_requests():
+        if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return None
+        if not (
+            request.path.startswith("/admin/api/")
+            or request.path.startswith("/api/v1/auth/")
+        ):
+            return None
+        origin = (request.headers.get("Origin") or "").rstrip("/")
+        fetch_site = request.headers.get("Sec-Fetch-Site", "")
+        if (
+            origin
+            and origin not in allowed_origins
+            and origin != request.host_url.rstrip("/")
+        ):
+            abort(403)
+        if not origin and fetch_site == "cross-site":
+            abort(403)
+        return None
+
     # FIXED: Point to correct login route
     login_manager.login_view = "main.login"
     login_manager.login_message = "Please log in to access this page."
@@ -130,7 +175,25 @@ def create_app():
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
-        resp.headers["X-XSS-Protection"] = "1; mode=block"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+        )
+        resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if app.config["SESSION_COOKIE_SECURE"]:
+            resp.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains"
+            )
+        origin = (request.headers.get("Origin") or "").rstrip("/")
+        if origin in allowed_origins:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Access-Control-Allow-Credentials"] = "true"
+            resp.headers["Access-Control-Allow-Headers"] = (
+                "Content-Type, X-CSRFToken"
+            )
+            resp.headers["Access-Control-Allow-Methods"] = (
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            )
+            resp.headers.add("Vary", "Origin")
         return resp
 
     # ---------------- Error Handlers ----------------
@@ -150,9 +213,11 @@ def create_app():
 
     # ---------------- Register Blueprints ----------------
     from .main import bp as main_bp
+
     app.register_blueprint(main_bp)
 
     from .admin import bp as admin_bp
+
     app.register_blueprint(admin_bp, url_prefix="/admin")
 
     # ---------------- Template Context Processors ----------------
@@ -165,7 +230,7 @@ def create_app():
         """Inject useful config values into templates."""
         return dict(
             gateway_name=app.config.get("GATEWAY_NAME", "Pi-Gateway"),
-            dashboard_url=app.config.get("DASHBOARD_URL", "https://manan.digimeck.in"),
+            dashboard_url=app.config.get("DASHBOARD_URL", "https://swo.mvlab.cloud"),
         )
 
     app.logger.info("Pi-Gateway captive portal initialized")

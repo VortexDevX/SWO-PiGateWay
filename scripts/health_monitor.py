@@ -3,11 +3,10 @@
 Simple health monitor that runs continuously and logs status.
 Usage: python3 scripts/health_monitor.py
 """
-import time
-import subprocess
-import os
-import sys
+import json
 import logging
+import subprocess
+import time
 from datetime import datetime
 
 def setup_logging():
@@ -28,7 +27,7 @@ def check_service(service_name):
             capture_output=True, text=True
         )
         return result.returncode == 0
-    except:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 def check_interface(interface):
@@ -38,7 +37,7 @@ def check_interface(interface):
             capture_output=True, text=True
         )
         return "UP" in result.stdout
-    except:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 def check_connectivity():
@@ -48,7 +47,7 @@ def check_connectivity():
             capture_output=True, text=True
         )
         return result.returncode == 0
-    except:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 def main():
@@ -87,11 +86,10 @@ def main():
             # Write status to file for web interface
             status_file = '/opt/pi-gateway-v2/data/health_status.json'
             try:
-                import json
                 with open(status_file, 'w') as f:
                     json.dump(status, f)
-            except:
-                pass
+            except OSError as exc:
+                logger.warning("Could not write health status: %s", exc)
                 
         except Exception as e:
             logger.error(f"Health check failed: {e}")

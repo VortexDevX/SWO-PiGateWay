@@ -80,7 +80,9 @@ def _neighbor_macs(lan_interface: Optional[str]) -> Set[str]:
         try:
             res = subprocess.run(
                 [ip_cmd, "neigh", "show", "dev", lan_interface],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             if res.returncode == 0 and res.stdout:
                 for line in res.stdout.splitlines():
@@ -136,15 +138,20 @@ def enrich_connected_devices() -> Dict[str, Any]:
         is_authed = False if is_blocked else check_device_authenticated(mac)
         if is_authed:
             authed_count += 1
-        rows.append({
-            "ip": ent["ip"],
-            "mac": mac,
-            "hostname": ent["hostname"],
-            "authenticated": is_authed,
-            "blocked": is_blocked,
-        })
+        rows.append(
+            {
+                "ip": ent["ip"],
+                "mac": mac,
+                "hostname": ent["hostname"],
+                "authenticated": is_authed,
+                "blocked": is_blocked,
+            }
+        )
 
-    return {"devices": rows, "stats": {"active_leases": len(leases), "authenticated": authed_count}}
+    return {
+        "devices": rows,
+        "stats": {"active_leases": len(leases), "authenticated": authed_count},
+    }
 
 
 def get_client_ip() -> str:

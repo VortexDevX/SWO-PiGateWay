@@ -15,20 +15,25 @@ logger = logging.getLogger(__name__)
 # Configuration - loaded lazily to ensure dotenv is loaded first
 _config_cache = {}
 
+
 def _get_config(key: str, default: str = "") -> str:
     """Get config value, loading from environment on first access."""
     if key not in _config_cache:
         _config_cache[key] = os.environ.get(key, default)
     return _config_cache[key]
 
+
 def _get_api_base_url() -> str:
-    return _get_config("API_BASE_URL", "https://manan.digimeck.in")
+    return _get_config("API_BASE_URL", "https://emp-manan.mvlab.cloud")
+
 
 def _get_api_key() -> str:
     return _get_config("PI_GATEWAY_API_KEY", "")
 
+
 def _get_api_timeout() -> int:
     return int(_get_config("API_TIMEOUT", "10"))
+
 
 def _get_gateway_name() -> str:
     return _get_config("GATEWAY_NAME", "Pi-Gateway-1")
@@ -43,6 +48,19 @@ def _headers() -> Dict[str, str]:
         "X-API-Key": api_key,
         "Content-Type": "application/json",
     }
+
+
+def _admin_headers() -> Dict[str, str]:
+    """Use the logged-in human's JWT for authorization when available."""
+    headers = _headers()
+    try:
+        from flask import has_request_context, session
+
+        if has_request_context() and session.get("access_token"):
+            headers["Authorization"] = f"Bearer {session['access_token']}"
+    except RuntimeError:
+        pass
+    return headers
 
 
 def _utcnow_iso() -> str:
@@ -91,8 +109,8 @@ def _normalize_list_payload(payload: Any) -> List[Dict[str, Any]]:
     return []
 
 
-
 # Add this to portal/api_client.py
+
 
 def get_device_by_mac(mac_address: str) -> Optional[Dict[str, Any]]:
     """
@@ -102,13 +120,13 @@ def get_device_by_mac(mac_address: str) -> Optional[Dict[str, Any]]:
     try:
         mac = mac_address.lower()
         logger.info("[API] Looking up device by MAC: %s", mac)
-        
+
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/devices/by-mac/{mac}",
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             data = response.json()
             logger.info("[API] Device found: employee_id=%s", data.get("employee_id"))
@@ -119,7 +137,7 @@ def get_device_by_mac(mac_address: str) -> Optional[Dict[str, Any]]:
         else:
             logger.warning("[API] Device lookup failed: HTTP %s", response.status_code)
             return None
-            
+
     except Exception as e:
         logger.error("[API] Error looking up device by MAC: %s", e)
         return None
@@ -129,17 +147,17 @@ def get_employee_by_id(employee_id: int) -> Optional[Dict[str, Any]]:
     """Get employee info by ID."""
     try:
         logger.info("[API] Getting employee by ID: %s", employee_id)
-        
+
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/employees/{employee_id}",
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             return response.json()
         return None
-        
+
     except Exception as e:
         logger.error("[API] Error getting employee: %s", e)
         return None
@@ -149,6 +167,7 @@ def get_employee_by_id(employee_id: int) -> Optional[Dict[str, Any]]:
 # EMPLOYEES
 # =============================================================================
 
+
 def get_employee_by_code(employee_code: str) -> Dict[str, Any]:
     """
     Look up employee by their employee code (e.g., "EMP101").
@@ -156,17 +175,20 @@ def get_employee_by_code(employee_code: str) -> Dict[str, Any]:
     try:
         employee_code = employee_code.strip().upper()
         logger.info("[API] Looking up employee by code: %s", employee_code)
-        
+
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/employees/by-code/{employee_code}",
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             data = response.json()
-            logger.info("[API] Found employee: id=%s, code=%s", 
-                       data.get("id"), data.get("employee_code"))
+            logger.info(
+                "[API] Found employee: id=%s, code=%s",
+                data.get("id"),
+                data.get("employee_code"),
+            )
             return {
                 "success": True,
                 "id": data.get("id"),
@@ -181,14 +203,21 @@ def get_employee_by_code(employee_code: str) -> Dict[str, Any]:
             return {"success": False, "error": "Employee not found", "not_found": True}
         elif response.status_code == 403:
             logger.error("[API] Permission denied for employee lookup")
-            return {"success": False, "error": "Permission denied", "permission_denied": True}
+            return {
+                "success": False,
+                "error": "Permission denied",
+                "permission_denied": True,
+            }
         else:
             error_msg = response.json().get("detail", f"HTTP {response.status_code}")
             return {"success": False, "error": error_msg}
-            
+
     except requests.exceptions.ConnectionError:
         logger.error("[API] Connection error during employee lookup")
-        return {"success": False, "error": "Authentication server unavailable. Please try again."}
+        return {
+            "success": False,
+            "error": "Authentication server unavailable. Please try again.",
+        }
     except requests.exceptions.Timeout:
         logger.error("[API] Timeout during employee lookup")
         return {"success": False, "error": "Server timeout. Please try again."}
@@ -202,14 +231,14 @@ def get_employee(employee_id: int) -> Optional[Dict[str, Any]]:
     try:
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/employees/{employee_id}",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             return response.json()
         return None
-        
+
     except Exception as e:
         logger.error("[API] Error getting employee: %s", e)
         return None
@@ -220,7 +249,7 @@ def get_all_employees() -> List[Dict[str, Any]]:
     try:
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/employees/",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code == 200:
@@ -245,7 +274,7 @@ def deactivate_employee(employee_id: int, reason: str = "") -> Dict[str, Any]:
         response = requests.patch(
             f"{_get_api_base_url()}/api/v1/employees/{employee_id}",
             json=payload,
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code in (200, 204):
@@ -255,7 +284,7 @@ def deactivate_employee(employee_id: int, reason: str = "") -> Dict[str, Any]:
             fallback = requests.post(
                 f"{_get_api_base_url()}/api/v1/employees/{employee_id}/deactivate",
                 json={"reason": reason} if reason else {},
-                headers=_headers(),
+                headers=_admin_headers(),
                 timeout=_get_api_timeout(),
             )
             if fallback.status_code in (200, 204):
@@ -274,7 +303,7 @@ def activate_employee(employee_id: int) -> Dict[str, Any]:
         response = requests.patch(
             f"{_get_api_base_url()}/api/v1/employees/{employee_id}",
             json={"is_active": True},
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code in (200, 204):
@@ -283,7 +312,7 @@ def activate_employee(employee_id: int) -> Dict[str, Any]:
         if response.status_code in (404, 405):
             fallback = requests.post(
                 f"{_get_api_base_url()}/api/v1/employees/{employee_id}/activate",
-                headers=_headers(),
+                headers=_admin_headers(),
                 timeout=_get_api_timeout(),
             )
             if fallback.status_code in (200, 204):
@@ -301,7 +330,7 @@ def delete_employee(employee_id: int) -> Dict[str, Any]:
     try:
         response = requests.delete(
             f"{_get_api_base_url()}/api/v1/employees/{employee_id}",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code in (200, 204):
@@ -310,7 +339,7 @@ def delete_employee(employee_id: int) -> Dict[str, Any]:
         if response.status_code in (404, 405):
             fallback = requests.delete(
                 f"{_get_api_base_url()}/api/v1/employees/{employee_id}/delete",
-                headers=_headers(),
+                headers=_admin_headers(),
                 timeout=_get_api_timeout(),
             )
             if fallback.status_code in (200, 204):
@@ -327,6 +356,7 @@ def delete_employee(employee_id: int) -> Dict[str, Any]:
 # AUTHENTICATION
 # =============================================================================
 
+
 def verify_totp(employee_id: int, totp_code: str) -> Dict[str, Any]:
     """Verify TOTP code for an employee."""
     try:
@@ -337,12 +367,15 @@ def verify_totp(employee_id: int, totp_code: str) -> Dict[str, Any]:
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         data = response.json()
-        
+
         if response.status_code == 200:
-            logger.info("[API] TOTP verified for employee_id=%s, role=%s", 
-                       employee_id, data.get("role"))
+            logger.info(
+                "[API] TOTP verified for employee_id=%s, role=%s",
+                employee_id,
+                data.get("role"),
+            )
             return {
                 "valid": True,
                 "employee_id": data.get("employee_id"),
@@ -354,10 +387,13 @@ def verify_totp(employee_id: int, totp_code: str) -> Dict[str, Any]:
             error_msg = data.get("detail", data.get("message", "Invalid credentials"))
             logger.warning("[API] TOTP verification failed: %s", error_msg)
             return {"valid": False, "error": error_msg}
-            
+
     except requests.exceptions.ConnectionError:
         logger.error("[API] Connection error during TOTP verify")
-        return {"valid": False, "error": "Authentication server unavailable. Please try again."}
+        return {
+            "valid": False,
+            "error": "Authentication server unavailable. Please try again.",
+        }
     except requests.exceptions.Timeout:
         logger.error("[API] Timeout during TOTP verify")
         return {"valid": False, "error": "Server timeout. Please try again."}
@@ -366,86 +402,78 @@ def verify_totp(employee_id: int, totp_code: str) -> Dict[str, Any]:
         return {"valid": False, "error": "Authentication error. Please try again."}
 
 
-def verify_password(employee_id: int, password: str) -> Dict[str, Any]:
-    """
-    Verify password for an employee (without TOTP).
-    Used for captive portal first step.
-    
-    Note: This calls the login endpoint but expects it to fail on TOTP,
-    or we need a dedicated password-verify endpoint.
-    
-    For now, we'll do a simple approach: try to register (which checks password in some flows)
-    or use a custom endpoint if available.
-    """
-    # Since the API doesn't have a password-only verify endpoint,
-    # we'll need to add one or handle this differently.
-    # For now, return success and let TOTP be the verification.
-    # TODO: Add /api/v1/auth/verify-password endpoint to backend
-    logger.warning("[API] verify_password called but no dedicated endpoint exists")
-    return {"valid": True, "employee_id": employee_id}
-
-
 def authenticate_user(employee_code: str, password: str) -> Dict[str, Any]:
     """
-    Initial authentication step - lookup employee and verify they exist.
-    Password verification happens in login_with_totp.
+    Verify the password and determine whether TOTP setup is required.
     """
-    lookup = get_employee_by_code(employee_code)
-    if not lookup.get("success"):
-        return {
-            "success": False,
-            "error": lookup.get("error", "Employee not found"),
-        }
-
-    if not lookup.get("is_active", True):
-        return {
-            "success": False,
-            "error": "Employee is inactive",
-        }
-
-    return {
-        "success": True,
-        "employee_id": lookup.get("id"),
-        "role": lookup.get("role", "employee"),
-        "full_name": lookup.get("full_name", ""),
-    }
-
-
-def register_employee(employee_id: int) -> Dict[str, Any]:
-    """Register an employee for TOTP authentication."""
     try:
-        logger.info("[API] Registering employee_id=%s for TOTP", employee_id)
         response = requests.post(
-            f"{_get_api_base_url()}/api/v1/auth/register",
-            json={"employee_id": employee_id},
+            f"{_get_api_base_url()}/api/v1/auth/preflight",
+            json={"employee_code": employee_code, "password": password},
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+        data = _response_json(response)
+        if response.status_code != 200:
+            return {"success": False, "error": _extract_error(response)}
+        return {
+            "success": True,
+            "employee_id": data.get("employee_id"),
+            "employee_code": data.get("employee_code"),
+            "role": data.get("role", "employee"),
+            "full_name": data.get("full_name", ""),
+            "totp_required": data.get("totp_required", True),
+            "setup_token": data.get("setup_token"),
+        }
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        return {
+            "success": False,
+            "error": "Authentication server unavailable. Please try again.",
+        }
+    except Exception:
+        logger.exception("[API] Authentication preflight failed")
+        return {"success": False, "error": "Authentication failed"}
+
+
+def register_employee(setup_token: str) -> Dict[str, Any]:
+    """Register an employee for TOTP authentication."""
+    try:
+        logger.info("[API] Registering TOTP from a verified setup session")
+        response = requests.post(
+            f"{_get_api_base_url()}/api/v1/auth/register",
+            json={"setup_token": setup_token},
+            headers=_headers(),
+            timeout=_get_api_timeout(),
+        )
+
         data = response.json()
-        
+
         if response.status_code in (200, 201):
-            logger.info("[API] Employee %s registered successfully", employee_id)
+            logger.info("[API] TOTP registration succeeded")
             return {
                 "success": True,
                 "employee_id": data.get("employee_id"),
                 "employee_code": data.get("employee_code"),
                 "totp_secret": data.get("totp_secret"),
                 "qr_code_url": data.get("qr_code_url"),
+                "confirmation_token": data.get("confirmation_token"),
                 "message": data.get("message", "Scan QR with Google Authenticator"),
             }
         elif response.status_code == 400:
             error_msg = data.get("detail", data.get("message", "Already registered"))
-            logger.info("[API] Employee %s already registered", employee_id)
+            logger.info("[API] Employee is already registered")
             return {"success": False, "error": error_msg, "already_registered": True}
         elif response.status_code == 404:
             return {"success": False, "error": "Employee not found", "not_found": True}
         else:
             error_msg = data.get("detail", f"HTTP {response.status_code}")
             return {"success": False, "error": error_msg}
-            
+
     except requests.exceptions.ConnectionError:
-        return {"success": False, "error": "Authentication server unavailable. Please try again."}
+        return {
+            "success": False,
+            "error": "Authentication server unavailable. Please try again.",
+        }
     except requests.exceptions.Timeout:
         return {"success": False, "error": "Server timeout. Please try again."}
     except Exception as e:
@@ -453,14 +481,40 @@ def register_employee(employee_id: int) -> Dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
-def login_with_totp(employee_id: int, password: str, totp_code: str) -> Dict[str, Any]:
-    """Perform full login with employee_id, password and TOTP code."""
+def confirm_employee_totp(
+    confirmation_token: str, totp_code: str
+) -> Dict[str, Any]:
+    """Persist a provisional TOTP secret only after code verification."""
     try:
-        logger.info("[API] Logging in with TOTP: employee_id=%s", employee_id)
+        response = requests.post(
+            f"{_get_api_base_url()}/api/v1/auth/confirm-totp",
+            json={
+                "confirmation_token": confirmation_token,
+                "totp_code": totp_code,
+            },
+            headers=_headers(),
+            timeout=_get_api_timeout(),
+        )
+        if response.status_code == 200:
+            return {"success": True}
+        return {"success": False, "error": _extract_error(response)}
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        return {"success": False, "error": "Authentication server unavailable"}
+    except Exception:
+        logger.exception("[API] TOTP confirmation failed")
+        return {"success": False, "error": "TOTP confirmation failed"}
+
+
+def login_with_totp(
+    employee_code: str, password: str, totp_code: str
+) -> Dict[str, Any]:
+    """Perform full login with employee code, password and TOTP code."""
+    try:
+        logger.info("[API] Logging in with TOTP for employee_code=%s", employee_code)
         response = requests.post(
             f"{_get_api_base_url()}/api/v1/auth/login",
             json={
-                "employee_id": employee_id,
+                "employee_code": employee_code,
                 "password": password,
                 "totp_code": totp_code,
             },
@@ -471,12 +525,13 @@ def login_with_totp(employee_id: int, password: str, totp_code: str) -> Dict[str
         data = response.json()
 
         if response.status_code == 200:
-            logger.info("[API] Login successful for employee_id=%s", employee_id)
+            logger.info("[API] Login successful for employee_code=%s", employee_code)
             return {
                 "success": True,
                 "access_token": data.get("access_token"),
                 "token_type": data.get("token_type", "bearer"),
                 "employee_id": data.get("employee_id"),
+                "employee_code": data.get("employee_code"),
                 "role": data.get("role", "employee"),
                 "full_name": data.get("full_name", ""),
             }
@@ -487,13 +542,28 @@ def login_with_totp(employee_id: int, password: str, totp_code: str) -> Dict[str
 
     except requests.exceptions.ConnectionError:
         logger.error("[API] Connection error during login")
-        return {"success": False, "error": "Authentication server unavailable. Please try again."}
+        return {
+            "success": False,
+            "error": "Authentication server unavailable. Please try again.",
+        }
     except requests.exceptions.Timeout:
         logger.error("[API] Timeout during login")
         return {"success": False, "error": "Server timeout. Please try again."}
     except Exception as e:
         logger.error("[API] Error during login: %s", e)
         return {"success": False, "error": "Authentication error. Please try again."}
+
+
+def revoke_user_session() -> None:
+    """Best-effort revocation of the bearer session stored by the gateway."""
+    try:
+        requests.post(
+            f"{_get_api_base_url()}/api/v1/auth/logout",
+            headers=_admin_headers(),
+            timeout=_get_api_timeout(),
+        )
+    except Exception:
+        logger.warning("[API] Failed to revoke remote user session", exc_info=True)
 
 
 def get_qr_code(employee_id: int) -> Dict[str, Any]:
@@ -504,7 +574,7 @@ def get_qr_code(employee_id: int) -> Dict[str, Any]:
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             data = response.json()
             return {
@@ -513,7 +583,7 @@ def get_qr_code(employee_id: int) -> Dict[str, Any]:
                 "totp_secret": data.get("totp_secret"),
             }
         return {"success": False, "error": "Failed to get QR code"}
-        
+
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -522,21 +592,22 @@ def get_qr_code(employee_id: int) -> Dict[str, Any]:
 # GATEWAY SSO TOKEN
 # =============================================================================
 
+
 def get_gateway_token(employee_id: int) -> Optional[str]:
     """Get a short-lived gateway token for SSO redirect."""
     try:
         api_key = _get_api_key()
         api_base = _get_api_base_url()
         gateway_name = _get_gateway_name()
-        
+
         logger.info("[API] get_gateway_token called for employee_id=%s", employee_id)
         logger.info("[API] Using API base: %s, Gateway: %s", api_base, gateway_name)
         logger.info("[API] API Key: %s...", api_key[:8] if api_key else "NONE")
-        
+
         if not api_key:
             logger.error("[API] Cannot get gateway token: No API key configured!")
             return None
-        
+
         response = requests.post(
             f"{api_base}/api/v1/auth/gateway-token",
             json={
@@ -546,9 +617,9 @@ def get_gateway_token(employee_id: int) -> Optional[str]:
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         logger.info("[API] Gateway token response: status=%s", response.status_code)
-        
+
         if response.status_code == 200:
             data = response.json()
             token = data.get("token")
@@ -563,9 +634,13 @@ def get_gateway_token(employee_id: int) -> Optional[str]:
                 error_detail = response.json().get("detail", "Unknown error")
             except Exception:
                 error_detail = response.text[:200]
-            logger.error("[API] Gateway token failed: %s (status=%s)", error_detail, response.status_code)
+            logger.error(
+                "[API] Gateway token failed: %s (status=%s)",
+                error_detail,
+                response.status_code,
+            )
             return None
-            
+
     except requests.exceptions.ConnectionError as e:
         logger.error("[API] Connection error: %s", e)
         return None
@@ -581,22 +656,26 @@ def get_gateway_token(employee_id: int) -> Optional[str]:
 # DEVICES
 # =============================================================================
 
+
 def register_device(
     employee_id: int,
     mac_address: str,
     ip_address: str,
     device_name: str = "",
-    device_type: str = "unknown"
+    device_type: str = "unknown",
 ) -> Dict[str, Any]:
     """Register a new device for an employee."""
     try:
         mac_address = mac_address.lower()
         if not device_name:
             device_name = f"Device-{mac_address[-5:].replace(':', '')}"
-            
-        logger.info("[API] Registering device MAC=%s for employee_id=%s", 
-                   mac_address, employee_id)
-        
+
+        logger.info(
+            "[API] Registering device MAC=%s for employee_id=%s",
+            mac_address,
+            employee_id,
+        )
+
         response = requests.post(
             f"{_get_api_base_url()}/api/v1/devices/",
             json={
@@ -609,9 +688,9 @@ def register_device(
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         data = response.json()
-        
+
         if response.status_code in (200, 201):
             logger.info("[API] Device registered: %s", mac_address)
             return {
@@ -627,7 +706,7 @@ def register_device(
         else:
             error_msg = data.get("detail", f"HTTP {response.status_code}")
             return {"success": False, "error": error_msg}
-            
+
     except requests.exceptions.ConnectionError:
         return {"success": False, "error": "Server unavailable"}
     except Exception as e:
@@ -640,26 +719,28 @@ def get_employee_devices(employee_id: int) -> List[Dict[str, Any]]:
     try:
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/devices/employee/{employee_id}",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             return response.json()
         return []
-        
+
     except Exception as e:
         logger.error("[API] Error getting devices: %s", e)
         return []
 
 
-def block_device_in_db(device_id: int, reason: str = "Blocked by admin") -> Dict[str, Any]:
+def block_device_in_db(
+    device_id: int, reason: str = "Blocked by admin"
+) -> Dict[str, Any]:
     """Block a device in remote database."""
     try:
         response = requests.post(
             f"{_get_api_base_url()}/api/v1/devices/{device_id}/block",
             params={"reason": reason},
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code in (200, 201, 204):
@@ -675,7 +756,7 @@ def unblock_device_in_db(device_id: int) -> Dict[str, Any]:
     try:
         response = requests.post(
             f"{_get_api_base_url()}/api/v1/devices/{device_id}/unblock",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code in (200, 201, 204):
@@ -691,7 +772,7 @@ def delete_device(device_id: int) -> Dict[str, Any]:
     try:
         response = requests.delete(
             f"{_get_api_base_url()}/api/v1/devices/{device_id}",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
         if response.status_code in (200, 204):
@@ -700,7 +781,7 @@ def delete_device(device_id: int) -> Dict[str, Any]:
         if response.status_code in (404, 405):
             fallback = requests.delete(
                 f"{_get_api_base_url()}/api/v1/devices/{device_id}/delete",
-                headers=_headers(),
+                headers=_admin_headers(),
                 timeout=_get_api_timeout(),
             )
             if fallback.status_code in (200, 204):
@@ -713,15 +794,39 @@ def delete_device(device_id: int) -> Dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
-def check_device_registered(employee_id: int, mac_address: str) -> Optional[Dict[str, Any]]:
+def get_device(device_id: int) -> Optional[Dict[str, Any]]:
+    """Get one device for authorized gateway-admin cleanup."""
+    try:
+        response = requests.get(
+            f"{_get_api_base_url()}/api/v1/devices/{device_id}",
+            headers=_admin_headers(),
+            timeout=_get_api_timeout(),
+        )
+        if response.status_code == 200:
+            data = _response_json(response)
+            return data if isinstance(data, dict) else None
+        logger.warning(
+            "[API] Device %s lookup failed before delete: HTTP %s",
+            device_id,
+            response.status_code,
+        )
+        return None
+    except Exception as e:
+        logger.error("[API] Error getting device %s: %s", device_id, e)
+        return None
+
+
+def check_device_registered(
+    employee_id: int, mac_address: str
+) -> Optional[Dict[str, Any]]:
     """Check if a specific device is registered to an employee."""
     devices = get_employee_devices(employee_id)
     mac_lower = mac_address.lower()
-    
+
     for device in devices:
         if device.get("mac_address", "").lower() == mac_lower:
             return device
-    
+
     return None
 
 
@@ -737,14 +842,19 @@ def is_device_blocked(employee_id: int, mac_address: str) -> bool:
 # TELEMETRY / SESSION TRACKING
 # =============================================================================
 
-def start_session(employee_id: int, device_mac: str, session_start: str = None) -> Dict[str, Any]:
+
+def start_session(
+    employee_id: int, device_mac: str, session_start: str = None
+) -> Dict[str, Any]:
     """Record session start when employee connects."""
     try:
         if not session_start:
             session_start = _utcnow_iso()
-            
-        logger.info("[API] Starting session for employee=%s, mac=%s", employee_id, device_mac)
-        
+
+        logger.info(
+            "[API] Starting session for employee=%s, mac=%s", employee_id, device_mac
+        )
+
         response = requests.post(
             f"{_get_api_base_url()}/api/v1/telemetry/sessions",
             json={
@@ -757,12 +867,12 @@ def start_session(employee_id: int, device_mac: str, session_start: str = None) 
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code in (200, 201):
             data = response.json()
             return {"success": True, "session_id": data.get("id")}
         return {"success": False, "error": f"HTTP {response.status_code}"}
-        
+
     except Exception as e:
         logger.error("[API] Error starting session: %s", e)
         return {"success": False, "error": str(e)}
@@ -777,15 +887,17 @@ def end_session(
     idle_duration_sec: int = 0,
     bytes_uploaded: int = 0,
     bytes_downloaded: int = 0,
-    avg_bandwidth_kbps: float = 0.0
+    avg_bandwidth_kbps: float = 0.0,
 ) -> Dict[str, Any]:
     """Record session end when employee disconnects."""
     try:
         if not session_end:
             session_end = _utcnow_iso()
-            
-        logger.info("[API] Ending session for employee=%s, mac=%s", employee_id, device_mac)
-        
+
+        logger.info(
+            "[API] Ending session for employee=%s, mac=%s", employee_id, device_mac
+        )
+
         response = requests.post(
             f"{_get_api_base_url()}/api/v1/telemetry/sessions",
             json={
@@ -803,11 +915,11 @@ def end_session(
             headers=_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code in (200, 201):
             return {"success": True}
         return {"success": False, "error": f"HTTP {response.status_code}"}
-        
+
     except Exception as e:
         logger.error("[API] Error ending session: %s", e)
         return {"success": False, "error": str(e)}
@@ -857,19 +969,20 @@ def get_employee_sessions(employee_id: int, limit: int = 50) -> List[Dict[str, A
 # DASHBOARD & HEALTH
 # =============================================================================
 
+
 def get_dashboard_overview() -> Dict[str, Any]:
     """Get overall dashboard stats for admin panel."""
     try:
         response = requests.get(
             f"{_get_api_base_url()}/api/v1/dashboard/overview",
-            headers=_headers(),
+            headers=_admin_headers(),
             timeout=_get_api_timeout(),
         )
-        
+
         if response.status_code == 200:
             return response.json()
         return {}
-        
+
     except Exception as e:
         logger.error("[API] Error getting dashboard: %s", e)
         return {}
@@ -879,9 +992,7 @@ def check_api_health() -> bool:
     """Check if the remote API is reachable."""
     try:
         response = requests.get(
-            f"{_get_api_base_url()}/health", 
-            headers=_headers(), 
-            timeout=5
+            f"{_get_api_base_url()}/api/v1/health", headers=_headers(), timeout=5
         )
         return response.status_code == 200
     except Exception:

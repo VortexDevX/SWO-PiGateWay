@@ -7,7 +7,7 @@ Provides JSON API endpoints for:
 - Employee management (list, block, unblock, delete)
 - System monitoring (logs, stats)
 
-All endpoints require admin/manager role.
+Read-only endpoints allow admin/manager roles. Mutating endpoints require admin.
 """
 
 import os
@@ -31,7 +31,7 @@ from .auth import (
     clear_conntrack_for_ip,
 )
 from .utils import enrich_connected_devices, get_ip_for_mac, get_connected_devices
-from . import api_client, csrf
+from . import api_client
 
 bp = Blueprint("admin", __name__)
 
@@ -48,27 +48,36 @@ def _utcnow_iso():
 # ACCESS CONTROL
 # =============================================================================
 
-def _check_admin_access():
+
+def _check_admin_access(*, admin_only=False):
     """
-    Check if current user has admin/manager access.
-    
+    Check if the current user may access the admin panel.
+
     Returns:
         tuple: (is_authorized: bool, error_response: Response or None, status_code: int or None)
     """
     employee_id = flask_session.get("employee_id")
-    
+
     if not employee_id:
         return False, jsonify(ok=False, error="Not authenticated"), 401
-    
+
     role = flask_session.get("role", "employee")
-    
+
     if role not in ("admin", "manager"):
         current_app.logger.warning(
             "[ADMIN] Unauthorized access attempt by employee_id=%s role=%s",
-            employee_id, role
+            employee_id,
+            role,
         )
         return False, jsonify(ok=False, error="Admin access required"), 403
-    
+
+    if admin_only and role != "admin":
+        current_app.logger.warning(
+            "[ADMIN] Manager attempted an admin-only action: employee_id=%s",
+            employee_id,
+        )
+        return False, jsonify(ok=False, error="Administrator role required"), 403
+
     return True, None, None
 
 
@@ -86,16 +95,17 @@ def _get_current_admin():
 # LEGACY ROUTES (Redirect to SPA)
 # =============================================================================
 
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     """Redirect old admin login to main login."""
     return redirect("/login")
 
 
-@bp.route("/logout")
+@bp.route("/logout", methods=["POST"])
 def logout():
     """Redirect old admin logout to main logout."""
-    return redirect("/logout")
+    return redirect("/logout", code=307)
 
 
 @bp.route("/")
@@ -108,11 +118,12 @@ def dashboard():
 # DEVICE MANAGEMENT API
 # =============================================================================
 
+
 @bp.route("/api/connected")
 def api_connected():
     """
     Get list of currently connected devices on the network.
-    
+
     Response:
         {
             "ok": true,
@@ -141,12 +152,12 @@ def api_connected():
 
     # Get enriched device list
     data = enrich_connected_devices()
-    
+
     # Try to match devices with employees from remote API
     devices_with_owners = []
     for device in data.get("devices", []):
         mac = device.get("mac", "").lower()
-        
+
         # Try to find owner in remote database
         device_info = api_client.get_device_by_mac(mac)
         if device_info:
@@ -163,9 +174,9 @@ def api_connected():
             device["device_id"] = None
             device["device_name"] = ""
             device["is_blocked_in_db"] = False
-        
+
         devices_with_owners.append(device)
-    
+
     return jsonify(
         ok=True,
         data={
@@ -181,7 +192,7 @@ def api_connected():
 def api_stats():
     """
     Get system statistics for admin dashboard.
-    
+
     Response:
         {
             "ok": true,
@@ -200,12 +211,12 @@ def api_stats():
 
     # Get stats from remote API
     overview = api_client.get_dashboard_overview()
-    
+
     # Add local firewall stats
     authed_macs = list_authenticated_macs()
     blocked_macs = list_blocked_macs()
     connected = get_connected_devices()
-    
+
     return jsonify(
         ok=True,
         data={
@@ -219,19 +230,18 @@ def api_stats():
 
 
 @bp.route("/api/disconnect", methods=["POST"])
-@csrf.exempt
 def api_disconnect():
     """
     Disconnect a device from the network.
     Removes iptables rules, clears conntrack, ends session.
-    
+
     Request body:
         {
             "mac": "aa:bb:cc:dd:ee:ff",
             "employee_id": 1  (optional)
         }
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
@@ -262,20 +272,21 @@ def api_disconnect():
     admin = _get_current_admin()
     current_app.logger.info(
         "[ADMIN] %s (%s) disconnected device %s",
-        admin.get("employee_code"), admin.get("full_name"), mac
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        mac,
     )
-    
+
     return jsonify(ok=True, message=f"Disconnected {mac}")
 
 
 @bp.route("/api/block", methods=["POST"])
-@csrf.exempt
 def api_block():
     """
     Block a device by MAC address.
     Removes from authenticated, adds to blocked list.
     Optionally blocks in remote database too.
-    
+
     Request body:
         {
             "mac": "aa:bb:cc:dd:ee:ff",
@@ -283,7 +294,7 @@ def api_block():
             "reason": "Suspicious activity"  (optional)
         }
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
@@ -319,26 +330,28 @@ def api_block():
     admin = _get_current_admin()
     current_app.logger.info(
         "[ADMIN] %s (%s) blocked device %s: %s",
-        admin.get("employee_code"), admin.get("full_name"), mac, reason
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        mac,
+        reason,
     )
-    
+
     return jsonify(ok=True, message=f"Blocked {mac}")
 
 
 @bp.route("/api/unblock", methods=["POST"])
-@csrf.exempt
 def api_unblock():
     """
     Unblock a previously blocked device.
     Removes from blocked list. Device will need to re-authenticate.
-    
+
     Request body:
         {
             "mac": "aa:bb:cc:dd:ee:ff",
             "device_id": 123  (optional)
         }
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
@@ -363,20 +376,21 @@ def api_unblock():
     admin = _get_current_admin()
     current_app.logger.info(
         "[ADMIN] %s (%s) unblocked device %s",
-        admin.get("employee_code"), admin.get("full_name"), mac
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        mac,
     )
-    
+
     return jsonify(ok=True, message=f"Unblocked {mac}")
 
 
 @bp.route("/api/kick-all", methods=["POST"])
-@csrf.exempt
 def api_kick_all():
     """
     Disconnect ALL authenticated devices.
     Forces everyone to re-authenticate.
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
@@ -385,9 +399,10 @@ def api_kick_all():
     admin = _get_current_admin()
     current_app.logger.warning(
         "[ADMIN] %s (%s) kicked ALL devices",
-        admin.get("employee_code"), admin.get("full_name")
+        admin.get("employee_code"),
+        admin.get("full_name"),
     )
-    
+
     return jsonify(ok=True, message="All devices disconnected")
 
 
@@ -395,11 +410,12 @@ def api_kick_all():
 # EMPLOYEE MANAGEMENT API
 # =============================================================================
 
+
 @bp.route("/api/employees")
 def api_list_employees():
     """
     Get list of all employees from remote database.
-    
+
     Response:
         {
             "ok": true,
@@ -436,7 +452,7 @@ def api_get_employee(employee_id):
     employee = api_client.get_employee(employee_id)
     if not employee:
         return jsonify(ok=False, error="Employee not found"), 404
-    
+
     return jsonify(ok=True, data=employee)
 
 
@@ -444,7 +460,7 @@ def api_get_employee(employee_id):
 def api_employee_devices(employee_id):
     """
     Get all devices registered to an employee.
-    
+
     Response:
         {
             "ok": true,
@@ -464,16 +480,16 @@ def api_employee_devices(employee_id):
         return error_response, status_code
 
     devices = api_client.get_employee_devices(employee_id)
-    
+
     # Enrich with current connection status
     authed_macs = list_authenticated_macs()
     blocked_macs = list_blocked_macs()
-    
+
     for device in devices:
         mac = device.get("mac_address", "").lower()
         device["is_connected"] = mac in authed_macs
         device["is_blocked_firewall"] = mac in blocked_macs
-    
+
     return jsonify(ok=True, data=devices)
 
 
@@ -492,20 +508,19 @@ def api_employee_sessions(employee_id):
 
 
 @bp.route("/api/employees/<int:employee_id>/block", methods=["POST"])
-@csrf.exempt
 def api_block_employee(employee_id):
     """
     Block an employee.
     - Deactivates in remote database
     - Disconnects all their devices
     - Blocks all their device MACs
-    
+
     Request body:
         {
             "reason": "Policy violation"  (optional)
         }
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
@@ -519,18 +534,18 @@ def api_block_employee(employee_id):
 
     # 1. Get all employee's devices
     devices = api_client.get_employee_devices(employee_id)
-    
+
     # 2. Block each device at firewall level
     for device in devices:
         mac = device.get("mac_address", "").lower()
         if mac:
             remove_firewall_rule(mac)
             block_mac(mac)
-            
+
             ip = get_ip_for_mac(mac)
             if ip:
                 clear_conntrack_for_ip(ip)
-        
+
         # Also block in database
         device_id = device.get("id")
         if device_id:
@@ -542,42 +557,42 @@ def api_block_employee(employee_id):
     admin = _get_current_admin()
     current_app.logger.warning(
         "[ADMIN] %s (%s) blocked employee_id=%s: %s",
-        admin.get("employee_code"), admin.get("full_name"), employee_id, reason
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        employee_id,
+        reason,
     )
 
     if result.get("success"):
         return jsonify(
-            ok=True, 
-            message=f"Employee blocked, {len(devices)} device(s) disconnected"
+            ok=True, message=f"Employee blocked, {len(devices)} device(s) disconnected"
         )
     else:
         return jsonify(
-            ok=False, 
-            error=result.get("error", "Failed to deactivate in database")
+            ok=False, error=result.get("error", "Failed to deactivate in database")
         ), 500
 
 
 @bp.route("/api/employees/<int:employee_id>/unblock", methods=["POST"])
-@csrf.exempt
 def api_unblock_employee(employee_id):
     """
     Unblock an employee.
     - Reactivates in remote database
     - Unblocks all their device MACs
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
     # 1. Get all employee's devices
     devices = api_client.get_employee_devices(employee_id)
-    
+
     # 2. Unblock each device at firewall level
     for device in devices:
         mac = device.get("mac_address", "").lower()
         if mac:
             unblock_mac(mac)
-        
+
         # Also unblock in database
         device_id = device.get("id")
         if device_id:
@@ -589,42 +604,41 @@ def api_unblock_employee(employee_id):
     admin = _get_current_admin()
     current_app.logger.info(
         "[ADMIN] %s (%s) unblocked employee_id=%s",
-        admin.get("employee_code"), admin.get("full_name"), employee_id
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        employee_id,
     )
 
     if result.get("success"):
         return jsonify(
-            ok=True, 
-            message=f"Employee unblocked, {len(devices)} device(s) unblocked"
+            ok=True, message=f"Employee unblocked, {len(devices)} device(s) unblocked"
         )
     else:
         return jsonify(
-            ok=False, 
-            error=result.get("error", "Failed to activate in database")
+            ok=False, error=result.get("error", "Failed to activate in database")
         ), 500
 
 
 @bp.route("/api/employees/<int:employee_id>/delete", methods=["DELETE"])
-@csrf.exempt
 def api_delete_employee(employee_id):
     """
     Permanently delete an employee and ALL their data.
-    
+
     This removes:
     - Employee record
     - All devices
     - All sessions/telemetry
     - All surveys
     - All task assignments
-    
+
     WARNING: This action is IRREVERSIBLE!
-    
+
     Request body:
         {
             "confirm": true  (required)
         }
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
@@ -636,10 +650,7 @@ def api_delete_employee(employee_id):
     # Require confirmation
     data = request.json or {}
     if not data.get("confirm"):
-        return jsonify(
-            ok=False, 
-            error="Must set confirm=true to delete employee"
-        ), 400
+        return jsonify(ok=False, error="Must set confirm=true to delete employee"), 400
 
     # 1. Get employee's devices and disconnect them
     devices = api_client.get_employee_devices(employee_id)
@@ -655,45 +666,47 @@ def api_delete_employee(employee_id):
     admin = _get_current_admin()
     current_app.logger.warning(
         "[ADMIN] %s (%s) DELETED employee_id=%s and all data",
-        admin.get("employee_code"), admin.get("full_name"), employee_id
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        employee_id,
     )
 
     if result.get("success"):
-        return jsonify(
-            ok=True, 
-            message=f"Employee and all data permanently deleted"
-        )
+        return jsonify(ok=True, message="Employee and all data permanently deleted")
     else:
         return jsonify(
-            ok=False, 
-            error=result.get("error", "Failed to delete from database")
+            ok=False, error=result.get("error", "Failed to delete from database")
         ), 500
 
 
 @bp.route("/api/devices/<int:device_id>/delete", methods=["DELETE"])
-@csrf.exempt
 def api_delete_device(device_id):
     """
     Delete a specific device from the database.
     Also removes from firewall if connected.
     """
-    authorized, error_response, status_code = _check_admin_access()
+    authorized, error_response, status_code = _check_admin_access(admin_only=True)
     if not authorized:
         return error_response, status_code
 
-    # Get device info first
-    # We need to find the MAC to clean up firewall
-    # TODO: Get device by ID from API
-    
+    # Cache the MAC before deletion so local firewall state can be cleaned up.
+    device = api_client.get_device(device_id)
+    mac = str((device or {}).get("mac_address") or "").lower()
+
     result = api_client.delete_device(device_id)
 
     admin = _get_current_admin()
     current_app.logger.info(
         "[ADMIN] %s (%s) deleted device_id=%s",
-        admin.get("employee_code"), admin.get("full_name"), device_id
+        admin.get("employee_code"),
+        admin.get("full_name"),
+        device_id,
     )
 
     if result.get("success"):
+        if mac:
+            remove_firewall_rule(mac)
+            unblock_mac(mac)
         return jsonify(ok=True, message="Device deleted")
     else:
         return jsonify(ok=False, error=result.get("error")), 500
@@ -703,11 +716,12 @@ def api_delete_device(device_id):
 # SYSTEM LOGS API
 # =============================================================================
 
+
 @bp.route("/api/logs")
 def api_logs():
     """
     Get Pi-Gateway application logs.
-    
+
     Query params:
         lines: Number of lines to return (default 200)
         filter: Optional text filter
@@ -719,29 +733,31 @@ def api_logs():
     log_file = current_app.config.get("LOG_FILE")
     lines_count = request.args.get("lines", 200, type=int)
     filter_text = request.args.get("filter", "").lower()
-    
+
     lines = []
 
     try:
         if log_file and os.path.exists(log_file):
             with open(log_file, "r", errors="ignore") as f:
                 all_lines = f.readlines()
-                
+
                 # Apply filter if provided
                 if filter_text:
-                    all_lines = [l for l in all_lines if filter_text in l.lower()]
-                
+                    all_lines = [
+                        line for line in all_lines if filter_text in line.lower()
+                    ]
+
                 lines = all_lines[-lines_count:]
     except Exception as e:
         lines = [f"Failed to read log file: {e}"]
 
     return jsonify(
-        ok=True, 
+        ok=True,
         data={
-            "log_file": log_file, 
+            "log_file": log_file,
             "lines": lines,
             "total_lines": len(lines),
-        }
+        },
     )
 
 
@@ -757,12 +773,12 @@ def api_health():
 
     # Check remote API
     api_healthy = api_client.check_api_health()
-    
+
     return jsonify(
         ok=True,
         data={
             "pi_gateway": "healthy",
             "remote_api": "healthy" if api_healthy else "unreachable",
             "timestamp": _utcnow_iso(),
-        }
+        },
     )

@@ -29,9 +29,17 @@
           </div>
         </div>
 
-        <div class="d-grid">
-          <a href="{{ url_for('main.login') }}" class="btn btn-primary">Continue to Login</a>
-        </div>
+        <form method="POST" action="{{ url_for('main.confirm_registration') }}" class="text-start">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="confirmation_token" value="{{ confirmation_token }}">
+          <label for="totp_code" class="form-label">Confirm 6-digit code</label>
+          <input id="totp_code" name="totp_code" class="form-control mb-3" inputmode="numeric"
+                 autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <div class="d-grid gap-2">
+            <button type="submit" class="btn btn-primary">Confirm Authenticator</button>
+            <a href="{{ url_for('main.register') }}" class="btn btn-outline-secondary">Cancel setup</a>
+          </div>
+        </form>
         <div class="mt-3">
           <small class="text-muted">Enrollment: <strong>{{ enrollment }}</strong></small>
         </div>

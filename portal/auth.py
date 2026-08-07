@@ -1,12 +1,19 @@
 # portal/auth.py
 import subprocess
 import logging
-import fcntl
 import os
+import threading
 from typing import Set
 from flask import current_app
 
 logger = logging.getLogger(__name__)
+
+try:
+    import fcntl
+except ImportError:  # Windows test/development fallback; production gateway is Linux.
+    fcntl = None
+
+_thread_lock = threading.RLock()
 
 # Lock file to prevent concurrent iptables edits (configurable)
 LOCK_FILE = os.environ.get("IPTABLES_LOCK_FILE", "/tmp/pi-gateway-iptables.lock")
@@ -23,7 +30,9 @@ def _env() -> dict:
     }
 
 
-def _run(cmd: list, log_output: bool = True, timeout: int = 8) -> subprocess.CompletedProcess:
+def _run(
+    cmd: list, log_output: bool = True, timeout: int = 8
+) -> subprocess.CompletedProcess:
     """
     Run command with sudo -n (non-interactive). Returns subprocess.CompletedProcess.
     We capture output and return it for callers to inspect.
@@ -60,10 +69,14 @@ class IptablesLock:
     Simple flock-based lock ensuring only one process edits iptables at once.
     Creates containing directory for lockfile if needed.
     """
+
     def __init__(self):
         self.fd = None
 
     def __enter__(self):
+        if fcntl is None:
+            _thread_lock.acquire()
+            return self
         try:
             os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
         except Exception:
@@ -76,6 +89,9 @@ class IptablesLock:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        if fcntl is None:
+            _thread_lock.release()
+            return
         if self.fd:
             try:
                 fcntl.flock(self.fd, fcntl.LOCK_UN)
@@ -104,7 +120,9 @@ def list_blocked_macs() -> Set[str]:
     return macs
 
 
-def _mac_in_chain(mac: str, chain: str, table: str = "filter", target: str = "ACCEPT") -> bool:
+def _mac_in_chain(
+    mac: str, chain: str, table: str = "filter", target: str = "ACCEPT"
+) -> bool:
     """Generic check: does a mac rule exist in given chain/table with given target?"""
     mac = (mac or "").lower()
     try:
@@ -122,7 +140,9 @@ def _mac_in_chain(mac: str, chain: str, table: str = "filter", target: str = "AC
     return False
 
 
-def _verify_rule_exists(mac: str, chain: str, table: str = "filter", target: str = "ACCEPT") -> bool:
+def _verify_rule_exists(
+    mac: str, chain: str, table: str = "filter", target: str = "ACCEPT"
+) -> bool:
     return _mac_in_chain(mac, chain, table, target)
 
 
@@ -163,35 +183,59 @@ def add_firewall_rule(mac: str) -> bool:
 
         # AUTHENTICATED chain (filter)
         already_exists = _mac_in_chain(mac, "AUTHENTICATED", "filter", "ACCEPT")
-        logger.info("[ADD_RULE] Rule already exists in AUTHENTICATED? %s", already_exists)
+        logger.info(
+            "[ADD_RULE] Rule already exists in AUTHENTICATED? %s", already_exists
+        )
         if not already_exists:
-            r1 = _run([
-                IPTABLES,
-                "-A", "AUTHENTICATED",
-                "-m", "mac", "--mac-source", mac,
-                "-j", "ACCEPT",
-            ])
+            r1 = _run(
+                [
+                    IPTABLES,
+                    "-A",
+                    "AUTHENTICATED",
+                    "-m",
+                    "mac",
+                    "--mac-source",
+                    mac,
+                    "-j",
+                    "ACCEPT",
+                ]
+            )
             if r1.returncode != 0:
-                logger.error("[ADD_RULE] FAILED to add AUTHENTICATED rule: %s", r1.stderr)
+                logger.error(
+                    "[ADD_RULE] FAILED to add AUTHENTICATED rule: %s", r1.stderr
+                )
                 ok = False
             else:
                 if _verify_rule_exists(mac, "AUTHENTICATED", "filter", "ACCEPT"):
-                    logger.info("[ADD_RULE] SUCCESS: AUTHENTICATED rule verified for %s", mac)
+                    logger.info(
+                        "[ADD_RULE] SUCCESS: AUTHENTICATED rule verified for %s", mac
+                    )
                 else:
                     logger.error("[ADD_RULE] FAILED: rule not found after adding")
                     ok = False
 
         # CAPTIVE chain (nat) - insert RETURN at top so it bypasses DNAT
         already_exists_captive = _mac_in_chain(mac, "CAPTIVE", "nat", "RETURN")
-        logger.info("[ADD_RULE] Rule already exists in CAPTIVE? %s", already_exists_captive)
+        logger.info(
+            "[ADD_RULE] Rule already exists in CAPTIVE? %s", already_exists_captive
+        )
         if not already_exists_captive:
-            r2 = _run([
-                IPTABLES,
-                "-t", "nat",
-                "-I", "CAPTIVE", "1",
-                "-m", "mac", "--mac-source", mac,
-                "-j", "RETURN",
-            ])
+            r2 = _run(
+                [
+                    IPTABLES,
+                    "-t",
+                    "nat",
+                    "-I",
+                    "CAPTIVE",
+                    "1",
+                    "-m",
+                    "mac",
+                    "--mac-source",
+                    mac,
+                    "-j",
+                    "RETURN",
+                ]
+            )
             if r2.returncode != 0:
                 logger.error("[ADD_RULE] FAILED to add CAPTIVE rule: %s", r2.stderr)
                 ok = False
@@ -199,10 +243,14 @@ def add_firewall_rule(mac: str) -> bool:
                 if _verify_rule_exists(mac, "CAPTIVE", "nat", "RETURN"):
                     logger.info("[ADD_RULE] SUCCESS: CAPTIVE rule verified for %s", mac)
                 else:
-                    logger.error("[ADD_RULE] FAILED: CAPTIVE rule not found after adding")
+                    logger.error(
+                        "[ADD_RULE] FAILED: CAPTIVE rule not found after adding"
+                    )
                     ok = False
 
-    logger.info("[ADD_RULE] Final result for %s: %s", mac, "SUCCESS" if ok else "FAILED")
+    logger.info(
+        "[ADD_RULE] Final result for %s: %s", mac, "SUCCESS" if ok else "FAILED"
+    )
     logger.info("=" * 60)
     return ok
 
@@ -214,7 +262,11 @@ def _remove_block_rule(mac: str) -> None:
         r = _run([IPTABLES, "-S", "FORWARD"], log_output=False)
         if r.returncode == 0 and r.stdout:
             for line in r.stdout.splitlines():
-                if "-m mac --mac-source" in line and mac in line.lower() and " -j DROP" in line:
+                if (
+                    "-m mac --mac-source" in line
+                    and mac in line.lower()
+                    and " -j DROP" in line
+                ):
                     parts = line.replace("-A", "-D").split()
                     _run([IPTABLES] + parts[1:])
     except Exception as e:
@@ -268,13 +320,22 @@ def block_mac(mac_address: str) -> bool:
             logger.info("[BLOCK] Already blocked: %s", mac)
             return True
         remove_firewall_rule(mac)
-        r = _run([
-            IPTABLES,
-            "-I", "FORWARD", "1",
-            "-i", env["LAN"],
-            "-m", "mac", "--mac-source", mac,
-            "-j", "DROP",
-        ])
+        r = _run(
+            [
+                IPTABLES,
+                "-I",
+                "FORWARD",
+                "1",
+                "-i",
+                env["LAN"],
+                "-m",
+                "mac",
+                "--mac-source",
+                mac,
+                "-j",
+                "DROP",
+            ]
+        )
         if r.returncode != 0:
             logger.error("[BLOCK] Failed for %s: %s", mac, r.stderr)
             return False
